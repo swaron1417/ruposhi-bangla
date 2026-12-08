@@ -5,6 +5,7 @@ beforeEach(()=>localStorage.clear())
 
 describe('bilingual UI and accessibility',()=>{
   it('Bangla and English key counts match',()=>expect(Object.keys(labels.bn).length).toBe(Object.keys(labels.en).length))
+  it('keeps all wallet and interface keys in parity across all three languages',()=>expect(Object.keys(labels.zh).sort()).toEqual(Object.keys(labels.en).sort()))
   it('all English keys exist in Bangla',()=>{for(const key of Object.keys(labels.en)){expect(labels.bn).toHaveProperty(key)}})
   it('all Bangla keys exist in English',()=>{for(const key of Object.keys(labels.bn)){expect(labels.en).toHaveProperty(key)}})
   it.each(Object.keys(labels.en))('English label %s is non-empty',(key)=>expect(String(labels.en[key as keyof typeof labels.en]).trim().length).toBeGreaterThan(0))

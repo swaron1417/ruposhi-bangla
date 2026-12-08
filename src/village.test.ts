@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { applyInputToPlot, buildStructure, buyInput, harvestPlot, plantCrop, purchaseUpgrade } from './economy/rules'
 import { cropCatalog } from './economy/crops'
-import { chapterGoal, chapterChecklist, createInitialVillage, refreshChapterGates, setChapter, tickVillage } from './simulation/village'
+import { addPurchasedCredits, chapterGoal, chapterChecklist, createInitialVillage, refreshChapterGates, setChapter, tickVillage } from './simulation/village'
 import type { ChapterId, VillageState } from './simulation/types'
 import { farmPlotLocations, MAP_COLS, MAP_ROWS } from './simulation/types'
 import { plotAtCoordinates } from './render/drawVillage'
@@ -234,13 +234,27 @@ describe('village farming simulation', () => {
   it('round-trips village saves and rejects malformed backups', () => {
     const village = createInitialVillage()
     village.credits = 777
+    village.processedTxHashes = ['0xabc']
     saveVillage(village)
-    expect(loadVillage(createInitialVillage()).state.credits).toBe(777)
+    expect(loadVillage(createInitialVillage()).state).toMatchObject({ credits: 777, processedTxHashes: ['0xabc'] })
 
     const restored = importVillage(exportVillage(village))
     expect(restored.credits).toBe(777)
+    expect(restored.processedTxHashes).toEqual(['0xabc'])
     expect(localStorage.getItem(VILLAGE_SAVE_KEY)).not.toBeNull()
     expect(() => importVillage('{"tick":1}')).toThrow('Invalid Ruposhi Bangla village backup.')
+  })
+
+  it('credits a purchased transaction once and rejects invalid amounts', () => {
+    const village = createInitialVillage()
+    const credited = addPurchasedCredits(village, 250, '0xAbC')
+
+    expect(credited.credits).toBe(village.credits + 250)
+    expect(credited.processedTxHashes).toEqual(['0xabc'])
+    expect(credited.message).toContain('0xAbC')
+    expect(addPurchasedCredits(credited, 250, '0xABC')).toBe(credited)
+    expect(credited.credits).toBe(village.credits + 250)
+    expect(() => addPurchasedCredits(village, 0, '0xdef')).toThrow('positive number')
   })
 
   it('migrates saved plots to per-field water and tool state without discarding progress', () => {
@@ -255,10 +269,13 @@ describe('village farming simulation', () => {
         return oldPlot
       }),
     }
-    localStorage.setItem(VILLAGE_SAVE_KEY, JSON.stringify(oldSave))
+    const savedWithoutTxHashes = JSON.parse(JSON.stringify(oldSave)) as Record<string, unknown>
+    delete savedWithoutTxHashes.processedTxHashes
+    localStorage.setItem(VILLAGE_SAVE_KEY, JSON.stringify(savedWithoutTxHashes))
     const loaded = loadVillage(createInitialVillage())
     expect(loaded.error).toBeNull()
     expect(loaded.state.credits).toBe(777)
+    expect(loaded.state.processedTxHashes).toEqual([])
     expect(loaded.state.plots[0].waterReserve).toBe(0)
     expect(loaded.state.plots[0].toolsApplied).toBe(false)
   })

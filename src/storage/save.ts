@@ -60,6 +60,7 @@ function isVillageState(value: unknown): value is VillageState {
       && hasNumbers(state.chapterProgress, ['boatDeliveries', 'ghatOverflowEvents']))
 
   return hasNumbers(state, ['tick', 'chapterTicks', 'chapterSold', 'credits', 'totalSold', 'totalRevenue', 'nextEventId'])
+    && (state.processedTxHashes === undefined || (Array.isArray(state.processedTxHashes) && state.processedTxHashes.every((hash) => typeof hash === 'string')))
     && (state.day === undefined || (typeof state.day === 'number' && Number.isFinite(state.day) && state.day >= 1))
     && (state.dayPhase === undefined || ['morning', 'afternoon', 'dusk', 'night'].includes(String(state.dayPhase)))
     && (state.speed === 1 || state.speed === 2)
@@ -82,6 +83,7 @@ function isVillageState(value: unknown): value is VillageState {
 function normalizeVillage(state: VillageState): VillageState {
   return {
     ...state,
+    processedTxHashes: state.processedTxHashes ?? [],
     day: state.day ?? 1,
     dayPhase: state.dayPhase ?? 'morning',
     chapterProgress: state.chapterProgress ?? defaultChapterProgress(),

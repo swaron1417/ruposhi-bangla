@@ -41,6 +41,7 @@ export function createInitialVillage(): VillageState {
     chapterSold: 0,
     chapterProgress: { sold: emptyStock(), boatDeliveries: 0, ghatOverflowEvents: 0 },
     credits: 320,
+    processedTxHashes: [],
     inputs: {
       paddySeeds: 5,
       juteSeeds: 2,
@@ -66,6 +67,27 @@ export function createInitialVillage(): VillageState {
     coinEvents: [],
     message: 'Plant a paddy plot, then watch the farmers and boat carry the harvest to the corner haat.',
     nextEventId: 1,
+  }
+}
+
+export function addPurchasedCredits(state: VillageState, amount: number, txHash: string): VillageState {
+  if (!Number.isFinite(amount) || amount <= 0) {
+    throw new RangeError('Purchased credits must be a positive number.')
+  }
+  if (typeof txHash !== 'string' || txHash.trim() === '') {
+    throw new TypeError('A transaction hash is required to credit a purchase.')
+  }
+
+  const normalizedHash = txHash.trim().toLowerCase()
+  if (state.processedTxHashes.some((processedHash) => processedHash.toLowerCase() === normalizedHash)) {
+    return state
+  }
+
+  return {
+    ...state,
+    credits: state.credits + amount,
+    processedTxHashes: [...state.processedTxHashes, normalizedHash],
+    message: `Purchased ${amount} village credits with Sepolia transaction ${txHash}.`,
   }
 }
 

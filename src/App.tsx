@@ -5,7 +5,7 @@ import { applyInputToPlot, buyInput, buildStructure, harvestPlot, purchaseUpgrad
 import { cropCatalog, inputCatalog } from './economy/crops'
 import { drawVillage, plotAtPointer } from './render/drawVillage'
 import { chapters, labels, LANGUAGE_STORAGE_KEY, preferredLanguage, structureNames } from './i18n'
-import { chapterChecklist, chapterGoal, createInitialVillage, refreshChapterGates, setChapter, tickVillage } from './simulation/village'
+import { addPurchasedCredits, chapterChecklist, chapterGoal, createInitialVillage, refreshChapterGates, setChapter, tickVillage } from './simulation/village'
 import type { ChapterId, CropId, InputId, Lang, StructureType, UpgradeId, VillageState } from './simulation/types'
 import { exportVillage, importVillage, loadVillage, saveVillage } from './storage/save'
 import type { WalletDetails } from './wallet'
@@ -13,6 +13,9 @@ import type { WalletDetails } from './wallet'
 type DrawerKind = 'upgrades' | 'save' | 'settings' | 'wallet' | 'help' | null
 type ApplyInputId = Extract<InputId, 'water' | 'compost' | 'tools' | 'pruningTools'>
 type MapAction = { kind: 'plant'; cropId: CropId } | { kind: 'build'; structure: StructureType } | { kind: 'apply'; inputId: ApplyInputId } | null
+type PurchaseFeedback =
+  | { status: 'idle' | 'awaiting' | 'confirming' | 'error'; rejected?: boolean }
+  | { status: 'success'; txHash: string }
 
 const cropIcons: Record<CropId, string> = { paddy: '🌾', jute: '🪴', mustard: '🌼', mango: '🥭' }
 const inputIcons: Record<InputId, string> = {
@@ -81,6 +84,7 @@ function App() {
   const [wallet, setWallet] = useState<WalletDetails>({
     status: 'disconnected', address: null, chainId: null, balance: '0 ETH', error: null,
   })
+  const [purchaseFeedback, setPurchaseFeedback] = useState<PurchaseFeedback>({ status: 'idle' })
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const feedbackTimer = useRef<number | null>(null)
@@ -371,6 +375,28 @@ function App() {
     }
   }
 
+  const buyCredits = async (payment: 'eth' | 'padma'): Promise<void> => {
+    setPurchaseFeedback({ status: 'awaiting' })
+    try {
+      const { buyCreditsWithEth, buyCreditsWithPadma } = await import('./wallet')
+      const purchase = payment === 'eth' ? buyCreditsWithEth : buyCreditsWithPadma
+      const result = await purchase((phase) => {
+        setPurchaseFeedback({ status: phase === 'awaiting-approval' ? 'awaiting' : 'confirming' })
+      })
+      setWallet(result)
+      const transactionHash = result.transactionHash
+      if (result.transactionStatus === 'confirmed' && transactionHash) {
+        setVillage((current) => refreshChapterGates(addPurchasedCredits(current, 250, transactionHash)))
+        setPurchaseFeedback({ status: 'success', txHash: transactionHash })
+        return
+      }
+      setPurchaseFeedback({ status: 'error', rejected: result.transactionErrorKind === 'rejected' })
+    } catch (error) {
+      setWallet(walletModuleError(error))
+      setPurchaseFeedback({ status: 'error' })
+    }
+  }
+
   const openDrawer = (target: DrawerKind): void => setDrawer(target)
 
   return (
@@ -647,6 +673,21 @@ function App() {
             {wallet.status === 'connected' && <>
               <div className="wallet-detail"><small>{copy.padmaBalance}</small><strong>{wallet.padmaBalance ?? '0 PADMA'}</strong></div>
               <button type="button" className="primary-button" onClick={() => { void claimFaucet() }}>💧 {copy.claimFaucet}</button>
+              <section className="credit-purchase-card" aria-labelledby="credit-purchase-heading">
+                <h3 id="credit-purchase-heading">{copy.buyVillageCredits}</h3>
+                <button type="button" className="primary-button" disabled={purchaseFeedback.status === 'awaiting' || purchaseFeedback.status === 'confirming'} onClick={() => { void buyCredits('eth') }}>
+                  {copy.buyCreditsWithEth}
+                </button>
+                <button type="button" className="secondary-button" disabled={purchaseFeedback.status === 'awaiting' || purchaseFeedback.status === 'confirming'} onClick={() => { void buyCredits('padma') }}>
+                  {copy.buyCreditsWithPadma}
+                </button>
+                {purchaseFeedback.status !== 'idle' && <p className="purchase-feedback" role={purchaseFeedback.status === 'error' ? 'alert' : 'status'} aria-live="polite">
+                  {purchaseFeedback.status === 'awaiting' ? copy.purchaseAwaitingApproval
+                    : purchaseFeedback.status === 'confirming' ? copy.purchaseConfirming
+                      : purchaseFeedback.status === 'success' ? copy.purchaseSuccess.replace('{hash}', purchaseFeedback.txHash)
+                        : purchaseFeedback.rejected ? copy.purchaseRejected : copy.purchaseError}
+                </p>}
+              </section>
               <div className="wallet-detail"><small>{copy.ownedBadges}</small><strong>{wallet.ownedBadges?.length ? wallet.ownedBadges.join(', ') : '—'}</strong></div>
               {chapters.map((item, index) => {
                 const chapterNumber = index + 1

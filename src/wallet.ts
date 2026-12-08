@@ -1,9 +1,11 @@
-import { BrowserProvider, Contract, formatEther, formatUnits } from 'ethers'
+import { BrowserProvider, Contract, formatEther, formatUnits, parseEther, parseUnits } from 'ethers'
 import deployment from './deployment/sepolia.json'
 
 export const SEPOLIA_CHAIN_ID = '0xAA36A7'
+export const TREASURY_ADDRESS = deployment.deployer
 
 export type WalletStatus = 'disconnected' | 'connected' | 'wrong-network'
+export type CreditPurchasePhase = 'awaiting-approval' | 'confirming'
 
 export interface WalletDetails {
   status: WalletStatus
@@ -14,6 +16,7 @@ export interface WalletDetails {
   ownedBadges?: number[]
   transactionHash?: string | null
   transactionStatus?: 'idle' | 'pending' | 'confirmed' | 'failed'
+  transactionErrorKind?: 'rejected' | 'failed'
   etherscanUrl?: string | null
   error: string | null
 }
@@ -115,6 +118,7 @@ export async function connectWallet(): Promise<WalletDetails> {
 const PADMA_ABI = [
   'function balanceOf(address owner) view returns (uint256)',
   'function claimFaucet() returns (bool)',
+  'function transfer(address to, uint256 amount) returns (bool)',
 ]
 const BADGES_ABI = [
   'function badgeOwned(address owner, uint8 chapter) view returns (bool)',
@@ -197,6 +201,91 @@ export async function mintChapterBadge(chapter: number): Promise<WalletDetails> 
   } catch (error) {
     return { ...details, transactionStatus: 'failed', error: error instanceof Error ? error.message : 'Badge mint failed.' }
   }
+}
+
+function isWalletRejection(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false
+  const code = 'code' in error ? error.code : undefined
+  const message = 'message' in error && typeof error.message === 'string' ? error.message : ''
+  return code === 4001 || code === 'ACTION_REJECTED' || /user rejected/i.test(message)
+}
+
+async function purchaseCredits(
+  payment: 'eth' | 'padma',
+  onPhase?: (phase: CreditPurchasePhase) => void,
+): Promise<WalletDetails> {
+  onPhase?.('awaiting-approval')
+  let details: WalletDetails = {
+    status: 'disconnected', address: null, chainId: null, balance: '0 ETH', error: null,
+  }
+  let transactionHash: string | null = null
+
+  try {
+    if (!window.ethereum) throw new Error('MetaMask is not installed.')
+    details = await loadWalletContractDetails()
+    if (details.status !== 'connected' || !details.address) {
+      throw new Error(details.status === 'wrong-network' ? 'Switch to Sepolia before purchasing credits.' : 'Connect a wallet before purchasing credits.')
+    }
+
+    const treasuryAddress = contractAddress(import.meta.env.VITE_TREASURY_ADDRESS || TREASURY_ADDRESS)
+    if (!treasuryAddress) throw new Error('Treasury address is not configured correctly.')
+
+    const provider = new BrowserProvider(window.ethereum as never)
+    const network = await provider.getNetwork()
+    if (network.chainId !== 11155111n) throw new Error('Switch to Sepolia before purchasing credits.')
+    const signer = await provider.getSigner()
+
+    let pending
+    let token: Contract | undefined
+    if (payment === 'eth') {
+      pending = await signer.sendTransaction({ to: treasuryAddress, value: parseEther('0.001') })
+    } else {
+      const padmaAddress = contractAddress(import.meta.env.VITE_PADMA_TOKEN_ADDRESS || deployment.padmaToken)
+      if (!padmaAddress) throw new Error('PADMA contract is not configured.')
+      token = new Contract(padmaAddress, PADMA_ABI, signer)
+      const balance = await token.balanceOf(details.address)
+      const cost = parseUnits('50', 18)
+      if (balance < cost) throw new Error('Insufficient PADMA balance.')
+      pending = await token.transfer(treasuryAddress, cost)
+    }
+
+    transactionHash = pending.hash as string
+    onPhase?.('confirming')
+    const receipt = await pending.wait()
+    if (!receipt || receipt.status !== 1) throw new Error('The Sepolia transaction was not confirmed successfully.')
+
+    const balance = payment === 'eth'
+      ? `${formatEther(await provider.getBalance(details.address))} ETH`
+      : details.balance
+    const padmaBalance = payment === 'padma' && token
+      ? `${formatUnits(await token.balanceOf(details.address), 18)} PADMA`
+      : details.padmaBalance
+    return {
+      ...details,
+      balance,
+      padmaBalance,
+      transactionHash,
+      transactionStatus: 'confirmed',
+      etherscanUrl: `https://sepolia.etherscan.io/tx/${transactionHash}`,
+      error: null,
+    }
+  } catch (error) {
+    return {
+      ...details,
+      transactionHash,
+      transactionStatus: 'failed',
+      transactionErrorKind: isWalletRejection(error) ? 'rejected' : 'failed',
+      error: error instanceof Error ? error.message : 'Credit purchase failed.',
+    }
+  }
+}
+
+export function buyCreditsWithEth(onPhase?: (phase: CreditPurchasePhase) => void): Promise<WalletDetails> {
+  return purchaseCredits('eth', onPhase)
+}
+
+export function buyCreditsWithPadma(onPhase?: (phase: CreditPurchasePhase) => void): Promise<WalletDetails> {
+  return purchaseCredits('padma', onPhase)
 }
 
 export async function switchToSepolia(): Promise<WalletDetails> {

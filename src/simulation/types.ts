@@ -82,6 +82,7 @@ export interface VillageState {
   chapterSold: number
   chapterProgress: ChapterProgress
   credits: number
+  processedTxHashes: string[]
   inputs: InputStock
   ghatStock: Stock
   plots: FarmPlot[]
